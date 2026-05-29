@@ -1,0 +1,508 @@
+"""
+==========================================================================
+  analytics.py — Backend Analitik Sistem E-Voting OSIS
+  SMK 1 PERCUT SEI TUAN | Tahun Ajaran 2026/2027
+  Mata Kuliah: Matematika Terapan
+==========================================================================
+  File ini berisi 5 konsep matematika terapan yang disinkronkan dengan
+  tampilan dashboard React (App.jsx) pada proyek E-Voting OSIS.
+
+  Konsep yang diterapkan:
+    1. Logika          — Validasi ID pemilih (nested conditional + regex)
+    2. Himpunan        — Partisi data pemilih (Voted ∪ Non-Voted = U)
+    3. Kombinatorika   — Formasi tim pengawas TPS [C(n,k)]
+    4. Matriks         — Matriks kriteria 3×3 evaluasi kampanye
+    5. Determinan      — Det(M) untuk analisis konsistensi model
+==========================================================================
+"""
+
+import re
+import math
+import json
+import random
+from itertools import combinations
+from datetime import datetime
+
+# ==========================================================================
+# DATA GLOBAL (sinkron dengan state React di App.jsx)
+# ==========================================================================
+
+TOTAL_DPT = 850          # Daftar Pemilih Tetap — konstanta sistem
+KANDIDAT = [
+    {"id": 1, "nama": "Reza Pratama",   "wakil": "Aulia Sari",       "votes": 0},
+    {"id": 2, "nama": "Dinda Aulia",    "wakil": "Fajar Ramadan",    "votes": 0},
+    {"id": 3, "nama": "Hendra Saputra", "wakil": "Putri Handayani",  "votes": 0},
+]
+
+# Simulasi: isi dengan data contoh agar semua konsep bisa dihitung
+KANDIDAT[0]["votes"] = 312
+KANDIDAT[1]["votes"] = 278
+KANDIDAT[2]["votes"] = 195
+
+# Kumpulan ID pemilih yang telah memberikan suara (himpunan V)
+SET_SUDAH_MEMILIH = set()
+for i, k in enumerate(KANDIDAT):
+    for j in range(k["votes"]):
+        SET_SUDAH_MEMILIH.add(f"K{i+1}VT{j:04d}")
+
+
+# ==========================================================================
+# KONSEP 1 — LOGIKA: Validasi Keabsahan ID Pemilih
+# ==========================================================================
+# Aturan keputusan (nested conditional if-else):
+#   Langkah 1: Cek panjang ID == 6 karakter
+#   Langkah 2: Cek mengandung minimal 1 huruf
+#   Langkah 3: Cek mengandung minimal 1 angka
+#   Langkah 4: Cek seluruh karakter hanya alfanumerik [A-Za-z0-9]
+#   Langkah 5: Cek ID belum pernah digunakan (tidak ada di himpunan V)
+# ==========================================================================
+
+def validasi_id_pemilih(voter_id: str, set_sudah_memilih: set) -> dict:
+    """
+    Memvalidasi ID pemilih menggunakan nested conditional dan regex.
+    Mengembalikan dict berisi status validasi dan pesan penjelasan.
+
+    Parameter:
+        voter_id         : ID yang dimasukkan pemilih (string)
+        set_sudah_memilih: Himpunan ID yang sudah memilih (set Python)
+
+    Return:
+        {"valid": bool, "pesan": str, "langkah": list}
+    """
+    langkah = []
+    vid = voter_id.strip().upper()
+
+    # -- Langkah 1: Proposisi P1 — Panjang ID tepat 6 karakter
+    p1 = len(vid) == 6
+    langkah.append(f"P1 (panjang == 6)      : {len(vid)} karakter → {'BENAR ✓' if p1 else 'SALAH ✗'}")
+
+    if not p1:
+        # Jika P1 SALAH → langsung tolak (short-circuit evaluation)
+        return {"valid": False, "pesan": "ID harus tepat 6 karakter.", "langkah": langkah}
+
+    # -- Langkah 2: Proposisi P2 — Mengandung minimal 1 huruf
+    p2 = bool(re.search(r'[A-Za-z]', vid))
+    langkah.append(f"P2 (ada huruf)         : {'BENAR ✓' if p2 else 'SALAH ✗'}")
+
+    # -- Langkah 3: Proposisi P3 — Mengandung minimal 1 angka
+    p3 = bool(re.search(r'[0-9]', vid))
+    langkah.append(f"P3 (ada angka)         : {'BENAR ✓' if p3 else 'SALAH ✗'}")
+
+    # -- Langkah 4: Proposisi P4 — Seluruh karakter alfanumerik
+    p4 = bool(re.fullmatch(r'[A-Za-z0-9]{6}', vid))
+    langkah.append(f"P4 (hanya alfanumerik) : {'BENAR ✓' if p4 else 'SALAH ✗'}")
+
+    # -- Langkah 5: Proposisi P5 — Belum pernah memilih
+    p5 = vid not in set_sudah_memilih
+    langkah.append(f"P5 (belum memilih)     : {'BENAR ✓' if p5 else 'SALAH — sudah terdaftar ✗'}")
+
+    # -- Keputusan akhir: konjungsi P1 ∧ P2 ∧ P3 ∧ P4 ∧ P5
+    # Surat suara SAH jika dan hanya jika semua proposisi bernilai BENAR
+    keputusan = p1 and p2 and p3 and p4 and p5
+
+    return {
+        "valid"  : keputusan,
+        "pesan"  : "✅ ID SAH — Surat suara dapat diproses." if keputusan
+                   else "❌ ID TIDAK SAH — Surat suara ditolak.",
+        "langkah": langkah,
+    }
+
+
+# ==========================================================================
+# KONSEP 2 — HIMPUNAN: Partisi Data Pemilih
+# ==========================================================================
+# Definisi himpunan:
+#   U  = Himpunan Semesta = seluruh siswa DPT                  |U| = 850
+#   V  = Himpunan Sudah Memilih (Voted)                         |V| = Σ votes
+#   N  = Himpunan Belum Memilih (Non-Voted) = U \ V             |N| = |U| - |V|
+#
+# Sifat yang harus terpenuhi:
+#   V ∪ N = U    (gabungan kedua himpunan = semesta)
+#   V ∩ N = ∅    (irisan kedua himpunan = kosong / disjoint partition)
+#   |V| + |N| = |U|
+# ==========================================================================
+
+def analisis_himpunan(set_dpt_ids: set, set_sudah_memilih: set) -> dict:
+    """
+    Melakukan operasi himpunan untuk mempartisi data pemilih.
+
+    Parameter:
+        set_dpt_ids       : Himpunan U — semua ID dalam DPT
+        set_sudah_memilih : Himpunan V — ID yang sudah memberikan suara
+
+    Return:
+        dict berisi ukuran tiap himpunan dan hasil operasi set
+    """
+    # Himpunan V = Sudah Memilih
+    V = set_sudah_memilih & set_dpt_ids    # irisan dengan DPT (pastikan valid)
+
+    # Himpunan N = Belum Memilih = komplemen V terhadap U
+    N = set_dpt_ids - V                    # operasi selisih himpunan: U \ V
+
+    # Verifikasi: V ∪ N harus = U
+    union_VN = V | N                       # operator ∪ (union) di Python: |
+    gabungan_sama_U = (union_VN == set_dpt_ids)
+
+    # Verifikasi: V ∩ N harus = ∅
+    irisan_VN = V & N                      # operator ∩ (intersect) di Python: &
+    irisan_kosong = (len(irisan_VN) == 0)
+
+    return {
+        "U_total"        : len(set_dpt_ids),
+        "V_sudah"        : len(V),
+        "N_belum"        : len(N),
+        "union_VN_eq_U"  : gabungan_sama_U,   # harapan: True
+        "irisan_VN_empty": irisan_kosong,      # harapan: True (partisi sempurna)
+        "persentase_V"   : round(len(V) / len(set_dpt_ids) * 100, 2),
+        "persentase_N"   : round(len(N) / len(set_dpt_ids) * 100, 2),
+    }
+
+
+# ==========================================================================
+# KONSEP 3 — KOMBINATORIKA: Formasi Tim Pengawas TPS
+# ==========================================================================
+# Masalah: Dari n calon pengawas TPS, dipilih k orang untuk bertugas.
+# Urutan pemilihan tidak dipentingkan → menggunakan Kombinasi (bukan Permutasi)
+#
+# Rumus Kombinasi:
+#   C(n, k) = n! / (k! × (n - k)!)
+#
+# Contoh aplikasi:
+#   Tersedia 10 calon pengawas TPS → pilih 5 orang untuk 5 pos pengawas
+#   C(10, 5) = 10! / (5! × 5!) = 252 formasi berbeda
+# ==========================================================================
+
+def hitung_kombinasi(n: int, k: int) -> int:
+    """
+    Menghitung jumlah kombinasi C(n, k) menggunakan rumus faktorial.
+
+    Parameter:
+        n : total kandidat yang tersedia
+        k : jumlah yang akan dipilih
+
+    Return:
+        int — jumlah formasi yang mungkin
+    """
+    if k > n or k < 0:
+        return 0
+
+    # Menggunakan math.comb (Python 3.8+) yang implementasinya efisien
+    # Setara dengan: n! / (k! * (n-k)!)
+    hasil = math.comb(n, k)
+
+    return hasil
+
+
+def analisis_kombinatorika(jumlah_belum_memilih: int, n_calon: int = 10, k_pilih: int = 5) -> dict:
+    """
+    Analisis kombinatorika untuk penempatan pengawas TPS.
+
+    Parameter:
+        jumlah_belum_memilih : |N| dari analisis himpunan
+        n_calon              : jumlah calon pengawas yang tersedia
+        k_pilih              : jumlah pos pengawas yang harus diisi
+
+    Return:
+        dict berisi hasil perhitungan dan interpretasi
+    """
+    total_formasi = hitung_kombinasi(n_calon, k_pilih)
+
+    # Langkah perhitungan manual untuk keperluan presentasi:
+    # C(10,5) = 10! / (5! × 5!)
+    numerator   = math.factorial(n_calon)               # 10! = 3.628.800
+    denom_k     = math.factorial(k_pilih)                #  5! = 120
+    denom_nk    = math.factorial(n_calon - k_pilih)      #  5! = 120
+    denominator = denom_k * denom_nk                     # 120 × 120 = 14.400
+
+    return {
+        "n_calon"         : n_calon,
+        "k_pilih"         : k_pilih,
+        "n_faktorial"     : numerator,
+        "k_faktorial"     : denom_k,
+        "nk_faktorial"    : denom_nk,
+        "denominator"     : denominator,
+        "total_formasi"   : total_formasi,
+        "sisa_non_voters" : jumlah_belum_memilih,
+        "interpretasi"    : (
+            f"Terdapat {total_formasi:,} cara berbeda untuk memilih {k_pilih} "
+            f"pengawas TPS dari {n_calon} kandidat yang tersedia."
+        )
+    }
+
+
+# ==========================================================================
+# KONSEP 4 — MATRIKS: Evaluasi Performa Kampanye Kandidat
+# ==========================================================================
+# Matriks M berukuran 3×3:
+#   Baris    = kandidat (K1, K2, K3)
+#   Kolom    = kriteria evaluasi (Suara, Popularitas, Program)
+#
+# Nilai setiap elemen:
+#   Kolom 1 (Suara)       : votes[i] / max(votes)  — dinormalisasi [0,1]
+#   Kolom 2 (Popularitas) : skor survei [0,1]       — data tetap
+#   Kolom 3 (Program)     : skor program [0,1]      — data tetap
+# ==========================================================================
+
+def buat_matriks_kriteria(votes: list, popularitas: list, program: list) -> list:
+    """
+    Membangun matriks kriteria 3×3 untuk evaluasi performa kampanye.
+
+    Parameter:
+        votes       : list int — jumlah suara tiap kandidat [v1, v2, v3]
+        popularitas : list float — skor popularitas [0,1] tiap kandidat
+        program     : list float — skor program kerja [0,1] tiap kandidat
+
+    Return:
+        list of list (3×3) — matriks kriteria M
+    """
+    max_votes = max(votes) if max(votes) > 0 else 1
+
+    M = []
+    for i in range(3):
+        # Baris ke-i berisi nilai 3 kriteria kandidat ke-i
+        baris = [
+            round(votes[i] / max_votes, 4),   # Kolom 1: normalisasi suara
+            round(popularitas[i], 4),           # Kolom 2: skor popularitas
+            round(program[i], 4),               # Kolom 3: skor program
+        ]
+        M.append(baris)
+
+    return M
+
+
+def tampilkan_matriks(M: list, label_baris: list, label_kolom: list) -> str:
+    """Menampilkan matriks dalam format tabel teks yang rapi."""
+    header = "        " + "  ".join(f"{lk:>12}" for lk in label_kolom)
+    lines  = [header, "        " + "-" * (14 * len(label_kolom))]
+    for i, baris in enumerate(M):
+        nilai = "  ".join(f"{v:>12.4f}" for v in baris)
+        lines.append(f"  {label_baris[i]}   {nilai}")
+    return "\n".join(lines)
+
+
+# ==========================================================================
+# KONSEP 5 — DETERMINAN: Analisis Konsistensi Model Keputusan
+# ==========================================================================
+# Determinan matriks 3×3 menggunakan metode ekspansi kofaktor (Sarrus):
+#
+#   |a b c|
+#   |d e f| = a(ei - fh) - b(di - fg) + c(dh - eg)
+#   |g h i|
+#
+# Interpretasi:
+#   Det(M) ≠ 0  → matriks invertibel → sistem memiliki SOLUSI UNIK (konsisten)
+#   Det(M) = 0  → matriks singular  → sistem tidak memiliki solusi unik
+# ==========================================================================
+
+def hitung_determinan_3x3(M: list) -> float:
+    """
+    Menghitung determinan matriks 3×3 menggunakan metode kofaktor (Sarrus).
+
+    Parameter:
+        M : list of list 3×3
+
+    Return:
+        float — nilai determinan
+    """
+    # Label baris dan kolom mengikuti notasi matematika
+    a, b, c = M[0][0], M[0][1], M[0][2]
+    d, e, f = M[1][0], M[1][1], M[1][2]
+    g, h, i = M[2][0], M[2][1], M[2][2]
+
+    # Ekspansi kofaktor sepanjang baris pertama:
+    #   Det = a * M11 - b * M12 + c * M13
+    # di mana M11, M12, M13 adalah minor 2×2:
+    M11 = (e * i) - (f * h)   # minor dari elemen (0,0)
+    M12 = (d * i) - (f * g)   # minor dari elemen (0,1)
+    M13 = (d * h) - (e * g)   # minor dari elemen (0,2)
+
+    det = a * M11 - b * M12 + c * M13
+
+    return round(det, 8)
+
+
+def analisis_determinan(M: list, det: float) -> dict:
+    """
+    Menganalisis nilai determinan dan menarik kesimpulan konsistensi.
+
+    Parameter:
+        M   : matriks 3×3
+        det : nilai determinan hasil perhitungan
+
+    Return:
+        dict berisi nilai det dan interpretasi matematis
+    """
+    EPSILON = 1e-6   # ambang batas untuk menganggap nilai "= 0" (floating point)
+
+    konsisten = abs(det) > EPSILON
+
+    return {
+        "nilai_determinan": det,
+        "konsisten"       : konsisten,
+        "interpretasi"    : (
+            f"Det(M) = {det:.6f} ≠ 0\n"
+            f"✅ Matriks INVERTIBEL — Model keputusan KONSISTEN.\n"
+            f"   Sistem persamaan M·x = b memiliki solusi UNIK.\n"
+            f"   Evaluasi performa kampanye ketiga kandidat dapat dibedakan secara matematis."
+        ) if konsisten else (
+            f"Det(M) = {det:.6f} ≈ 0\n"
+            f"⚠️  Matriks SINGULAR — Model keputusan TIDAK KONSISTEN.\n"
+            f"   Sistem tidak memiliki solusi unik (bisa nol atau tak hingga solusi).\n"
+            f"   Kemungkinan ada kandidat dengan profil kriteria yang identik."
+        )
+    }
+
+
+# ==========================================================================
+# FUNGSI UTAMA: Menjalankan Seluruh Analisis
+# ==========================================================================
+
+def jalankan_analisis():
+    print("=" * 70)
+    print("  LAPORAN ANALITIK E-VOTING OSIS")
+    print("  SMK 1 PERCUT SEI TUAN | Tahun Ajaran 2026/2027")
+    print(f"  Dihasilkan pada: {datetime.now().strftime('%d %B %Y, %H:%M:%S')}")
+    print("=" * 70)
+
+    votes = [k["votes"] for k in KANDIDAT]
+    total_masuk = sum(votes)
+
+    print(f"\n📊 REKAPITULASI SUARA:")
+    for k in KANDIDAT:
+        pct = k["votes"] / total_masuk * 100 if total_masuk > 0 else 0
+        bar = "█" * int(pct / 2)
+        print(f"  Paslon {k['id']} — {k['nama']:15} & {k['wakil']:15}: "
+              f"{k['votes']:4d} suara ({pct:5.1f}%) {bar}")
+    print(f"  {'TOTAL':>45}: {total_masuk:4d} suara")
+    print(f"  Partisipasi: {total_masuk}/{TOTAL_DPT} = "
+          f"{total_masuk/TOTAL_DPT*100:.2f}%")
+
+    # ------------------------------------------------------------------
+    # KONSEP 1 — LOGIKA
+    # ------------------------------------------------------------------
+    print("\n" + "─" * 70)
+    print("  KONSEP 1 — LOGIKA: Validasi ID Pemilih")
+    print("─" * 70)
+    test_ids = ["SM1K26", "ABCDEF", "123456", "AB12C", "SM1K26", "X9Y8Z7"]
+    for tid in test_ids:
+        hasil = validasi_id_pemilih(tid, SET_SUDAH_MEMILIH)
+        print(f"\n  ID Diuji: '{tid}'")
+        for l in hasil["langkah"]:
+            print(f"    {l}")
+        print(f"  ➜ {hasil['pesan']}")
+
+    # ------------------------------------------------------------------
+    # KONSEP 2 — HIMPUNAN
+    # ------------------------------------------------------------------
+    print("\n" + "─" * 70)
+    print("  KONSEP 2 — HIMPUNAN: Partisi Data Pemilih")
+    print("─" * 70)
+
+    # Bangun Himpunan Semesta U (simulasi 850 ID unik)
+    set_dpt = set(f"DPT{i:04d}" for i in range(TOTAL_DPT))
+    # Himpunan V = ambil subset dari DPT sebesar total_masuk
+    set_voted = set(list(set_dpt)[:total_masuk])
+
+    himpunan = analisis_himpunan(set_dpt, set_voted)
+    print(f"\n  Himpunan Semesta U = DPT                → |U| = {himpunan['U_total']}")
+    print(f"  Himpunan V = Sudah Memilih              → |V| = {himpunan['V_sudah']} ({himpunan['persentase_V']}%)")
+    print(f"  Himpunan N = Belum Memilih (U \\ V)      → |N| = {himpunan['N_belum']} ({himpunan['persentase_N']}%)")
+    print(f"\n  Verifikasi V ∪ N = U : {'✅ BENAR' if himpunan['union_VN_eq_U'] else '❌ SALAH'}")
+    print(f"  Verifikasi V ∩ N = ∅ : {'✅ BENAR (partisi sempurna)' if himpunan['irisan_VN_empty'] else '❌ SALAH'}")
+    print(f"  Cek: |V| + |N| = {himpunan['V_sudah']} + {himpunan['N_belum']} = "
+          f"{himpunan['V_sudah']+himpunan['N_belum']} {'= |U| ✅' if himpunan['V_sudah']+himpunan['N_belum']==himpunan['U_total'] else '≠ |U| ❌'}")
+
+    # ------------------------------------------------------------------
+    # KONSEP 3 — KOMBINATORIKA
+    # ------------------------------------------------------------------
+    print("\n" + "─" * 70)
+    print("  KONSEP 3 — KOMBINATORIKA: Formasi Tim Pengawas TPS")
+    print("─" * 70)
+
+    kombi = analisis_kombinatorika(himpunan["N_belum"])
+    print(f"\n  Sisa pemilih belum hadir (|N|) : {kombi['sisa_non_voters']} orang")
+    print(f"  Calon pengawas tersedia (n)    : {kombi['n_calon']}")
+    print(f"  Jumlah pos pengawas (k)        : {kombi['k_pilih']}")
+    print(f"\n  Perhitungan C({kombi['n_calon']},{kombi['k_pilih']}):")
+    print(f"    = {kombi['n_calon']}! / ({kombi['k_pilih']}! × {kombi['n_calon']-kombi['k_pilih']}!)")
+    print(f"    = {kombi['n_faktorial']:,} / ({kombi['k_faktorial']:,} × {kombi['nk_faktorial']:,})")
+    print(f"    = {kombi['n_faktorial']:,} / {kombi['denominator']:,}")
+    print(f"    = {kombi['total_formasi']:,}")
+    print(f"\n  ➜ {kombi['interpretasi']}")
+
+    # ------------------------------------------------------------------
+    # KONSEP 4 — MATRIKS
+    # ------------------------------------------------------------------
+    print("\n" + "─" * 70)
+    print("  KONSEP 4 — MATRIKS: Evaluasi Performa Kampanye")
+    print("─" * 70)
+
+    # Skor popularitas dan program (data survei — tetap)
+    popularitas = [0.70, 0.80, 0.75]
+    program     = [0.80, 0.75, 0.85]
+
+    M = buat_matriks_kriteria(votes, popularitas, program)
+
+    print(f"\n  Matriks Kriteria M (3×3):")
+    print(f"  Baris = Kandidat | Kolom = [Suara, Popularitas, Program]")
+    print()
+    print(tampilkan_matriks(
+        M,
+        label_baris=["K1 (Reza & Aulia)  ", "K2 (Dinda & Fajar) ", "K3 (Hendra & Putri)"],
+        label_kolom=["Suara (norm.)", "Popularitas", "Program"]
+    ))
+    print(f"\n  Keterangan normalisasi Suara: m[i][0] = votes[i] / max(votes)")
+    print(f"  max(votes) = max({votes}) = {max(votes)}")
+
+    # ------------------------------------------------------------------
+    # KONSEP 5 — DETERMINAN
+    # ------------------------------------------------------------------
+    print("\n" + "─" * 70)
+    print("  KONSEP 5 — DETERMINAN: Analisis Konsistensi Model Keputusan")
+    print("─" * 70)
+
+    a,b,c = M[0]; d,e,f = M[1]; g,h,i = M[2]
+    det = hitung_determinan_3x3(M)
+    analisis = analisis_determinan(M, det)
+
+    print(f"\n  Matriks M:")
+    print(f"  | {a:.4f}  {b:.4f}  {c:.4f} |")
+    print(f"  | {d:.4f}  {e:.4f}  {f:.4f} |")
+    print(f"  | {g:.4f}  {h:.4f}  {i:.4f} |")
+    print(f"\n  Ekspansi kofaktor baris pertama:")
+    print(f"  Det = {a:.4f} × ({e:.4f}×{i:.4f} - {f:.4f}×{h:.4f})")
+    print(f"      - {b:.4f} × ({d:.4f}×{i:.4f} - {f:.4f}×{g:.4f})")
+    print(f"      + {c:.4f} × ({d:.4f}×{h:.4f} - {e:.4f}×{g:.4f})")
+    print(f"\n  Det(M) = {det:.6f}")
+    print(f"\n  ➜ {analisis['interpretasi']}")
+
+    print("\n" + "=" * 70)
+    print("  Analisis selesai. Data sinkron dengan dashboard React (App.jsx).")
+    print("=" * 70)
+
+    # Return ringkasan sebagai dict (untuk integrasi API jika diperlukan)
+    return {
+        "waktu"         : datetime.now().isoformat(),
+        "total_dpt"     : TOTAL_DPT,
+        "total_masuk"   : total_masuk,
+        "partisipasi_pct": round(total_masuk/TOTAL_DPT*100, 2),
+        "votes"         : votes,
+        "himpunan"      : himpunan,
+        "kombinatorika" : kombi,
+        "matriks"       : M,
+        "determinan"    : det,
+        "konsisten"     : analisis["konsisten"],
+    }
+
+
+# ==========================================================================
+# ENTRY POINT
+# ==========================================================================
+
+if __name__ == "__main__":
+    hasil = jalankan_analisis()
+    print("\n📄 Output JSON (untuk integrasi dengan React frontend):")
+    print(json.dumps({
+        k: v for k, v in hasil.items()
+        if k not in ("himpunan",)  # set tidak bisa di-serialize ke JSON
+    }, indent=2, ensure_ascii=False))
